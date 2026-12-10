@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Doorbell">
+<meta name="theme-color" content="#f4f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1720" media="(prefers-color-scheme: dark)">
+<title>Lab Doorbell</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='46' fill='%23004a93'/></svg>">
+<style>
+  :root {
+    --bg:#f4f6f8; --fg:#004a93; --muted:#6b7a8a;
+    --blue:#004a93; --blue-hi:#0b5aa6; --blue-lo:#003f7e;
+    --cool:#8a9bb0;                          /* refractory fill */
+    --track:rgba(0,74,147,.10); --ok:#1f7a4d; --err:#b3261e;
+    --shadow:0 1px 2px rgba(0,30,60,.12), 0 12px 32px rgba(0,74,147,.28);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0f1720; --fg:#dbe6f0; --muted:#8b9aab;
+      --cool:#3b4a5c; --track:rgba(255,255,255,.07); --ok:#5cc28f; --err:#ff8a80;
+      --shadow:0 1px 2px rgba(0,0,0,.5), 0 12px 32px rgba(0,0,0,.45);
+    }
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body {
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2.25rem;
+    background:var(--bg); color:var(--fg);
+    font:17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding:env(safe-area-inset-top) 1.5rem env(safe-area-inset-bottom);
+    -webkit-user-select:none; user-select:none;
+  }
+  h1 { font-size:1.05rem; font-weight:600; letter-spacing:.08em; text-transform:uppercase; margin:0; color:var(--muted); }
+
+  /* button + timer ring */
+  .bell { --size:min(64vw, 248px); --gap:14px; position:relative; width:var(--size); height:var(--size); }
+  .ring { position:absolute; inset:calc(-1 * var(--gap)); width:calc(100% + 2 * var(--gap)); height:calc(100% + 2 * var(--gap));
+          transform:rotate(-90deg); pointer-events:none; }
+  .ring circle { fill:none; stroke-width:3; }
+  .ring .track { stroke:var(--track); }
+  .ring .bar { stroke:var(--blue); stroke-linecap:round; stroke-dasharray:100; stroke-dashoffset:100; opacity:0; }
+
+  button {
+    position:relative; width:100%; height:100%; border:0; border-radius:50%; padding:0;
+    display:grid; place-items:center; color:#fff; font:inherit; cursor:pointer;
+    background:linear-gradient(180deg, var(--blue-hi), var(--blue) 55%, var(--blue-lo));
+    box-shadow:var(--shadow), inset 0 1px 0 rgba(255,255,255,.18), inset 0 -1px 0 rgba(0,0,0,.15);
+    transition:transform .12s ease, box-shadow .12s ease;
+    -webkit-tap-highlight-color:transparent;
+  }
+  button::after { content:""; position:absolute; inset:0; border-radius:50%; background:var(--cool);
+                   opacity:0; transition:opacity .3s ease; }
+  button > * { grid-area:1 / 1; position:relative; z-index:1; transition:opacity .25s ease, transform .25s ease; }
+  button svg { width:64%; height:auto; }
+  .count { font-size:3.4rem; font-weight:300; font-variant-numeric:tabular-nums; opacity:0; transform:scale(.9); }
+
+  /* state: ready */
+  @media (hover:hover) { .bell[data-state="ready"] button:hover { transform:translateY(-1px); } }
+
+  /* state: pressed (finger down or request in flight) */
+  .bell[data-state="ready"] button:active,
+  .bell[data-state="pressed"] button {
+    transform:scale(.965);
+    box-shadow:0 1px 2px rgba(0,30,60,.15), 0 4px 12px rgba(0,74,147,.22), inset 0 2px 6px rgba(0,0,0,.25);
+  }
+
+  /* state: refractory */
+  .bell[data-state="refractory"] button { cursor:default; box-shadow:inset 0 1px 0 rgba(255,255,255,.12); }
+  .bell[data-state="refractory"] button::after { opacity:1; }
+  .bell[data-state="refractory"] .bar { opacity:1; }
+  .bell[data-state="refractory"] button svg { opacity:0; transform:scale(.92); }
+  .bell[data-state="refractory"] .count { opacity:1; transform:none; }
+  .bell[data-state="refractory"] .bar { animation:drain var(--cooldown) linear forwards; }
+  @keyframes drain { from { stroke-dashoffset:0; } to { stroke-dashoffset:100; } }
+
+  /* state: disabled (incomplete link) */
+  .bell[data-state="disabled"] button { cursor:default; box-shadow:none; }
+  .bell[data-state="disabled"] button::after { opacity:.85; }
+
+  #status { min-height:1.5em; text-align:center; font-weight:500; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+
+  @media (prefers-reduced-motion: reduce) { button, button::after, button > * { transition:none; } }
+</style>
+</head>
+<body>
+  <h1>Lab Doorbell</h1>
+  <div class="bell" id="bell" data-state="ready">
+    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="track" cx="50" cy="50" r="48"/>
+      <circle class="bar" cx="50" cy="50" r="48" pathLength="100"/>
+    </svg>
+    <button id="ring" type="button" aria-label="Ring the doorbell">
+      <svg role="img" aria-label="EKFZ Digital Health" viewBox="0 0 202.48 72.91" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="g"><path d="m0 0.046875h7v6.9531h-7z"/></clipPath><clipPath id="f"><path d="m0 0.046875h47v46.953h-47z"/></clipPath><clipPath id="e"><path d="m55 0.046875h29v46.953h-29z"/></clipPath><clipPath id="d"><path d="m89 0.046875h43v46.953h-43z"/></clipPath><clipPath id="c"><path d="m133 0.046875h29v46.953h-29z"/></clipPath><clipPath id="b"><path d="m166 0.046875h35.961v46.953h-35.961z"/></clipPath><clipPath id="a"><path d="m73 58h11v14.773h-11z"/></clipPath></defs><path d="m0 19.809v6.5859h13.172v-6.5859h-13.172" fill="currentColor"/><path d="m19.758 26.395h-6.5859v6.582h6.5859v-6.582" fill="currentColor"/><g clip-path="url(#g)"><path d="m6.5859 0.050781h-6.5859v6.5859h6.5859v-6.5859" fill="currentColor"/></g><g clip-path="url(#f)"><path d="m26.344 0.050781v6.5859h-6.5859v6.582h6.5859v6.5898h6.5859v6.5859h-6.5859v6.582h-6.5859v6.5898h-6.5859v-6.5898h-13.172v13.176h46.102v-46.102h-19.758" fill="currentColor"/></g><g clip-path="url(#e)"><path d="m55.066 0.050781h28.699v8.957h-19.281v9.4805h15.387v8.9609h-15.387v9.7422h19.281v8.9609h-28.699v-46.102" fill="currentColor"/></g><g clip-path="url(#d)"><path d="m89.844 0.050781h9.3516v19.477l16.621-19.477h11.625l-18.961 22.141 22.922 23.961h-12.207l-20-20.977v20.977h-9.3516v-46.102" fill="currentColor"/></g><g clip-path="url(#c)"><path d="m133.67 0.050781h28.051v8.957h-18.637v9.5469h14.609v8.9609h-14.609v18.637h-9.4141v-46.102" fill="currentColor"/></g><g clip-path="url(#b)"><path d="m166.77 39.723 22.008-30.715h-21.621v-8.957h34.348v6.4258l-22.074 30.715h22.531v8.9609h-35.191v-6.4297" fill="currentColor"/></g><path d="m59.172 66.918c3.4414 0 5.7148-2.293 5.7148-5.3945 0-3.0977-2.2734-5.3906-5.7148-5.3906h-2.2344v10.785zm-4.1055-12.535h4.1055c4.3867 0 7.6055 3.0586 7.6055 7.1406 0 4.0859-3.2188 7.1445-7.6055 7.1445h-4.1055v-14.285" fill="currentColor"/><path d="m69.211 58.605h1.7305v10.062h-1.7305zm0.88672-2.293c-0.6875 0-1.25-0.54297-1.25-1.2266 0-0.66406 0.5625-1.2266 1.25-1.2266 0.68359 0 1.2266 0.5625 1.2266 1.2266 0 0.68359-0.54297 1.2266-1.2266 1.2266" fill="currentColor"/><g clip-path="url(#a)"><path d="m78.668 66.957c1.4883 0 2.5547-0.72266 3.1367-1.6484v-3.6641c-0.58203-0.92578-1.6484-1.6484-3.1367-1.6484-1.9922 0-3.4609 1.5273-3.4414 3.4805 0.019532 1.9727 1.4492 3.4805 3.4414 3.4805zm-0.16406 5.8164c-2.0508 0-3.6797-0.78516-4.5234-1.8516l1.1875-1.207c0.80078 0.94531 1.9102 1.4883 3.3359 1.4883 1.5898 0 3.3008-0.96484 3.3008-3.1992v-0.76562c-0.80469 0.88672-1.9922 1.3281-3.2773 1.3281-2.957 0-5.1133-2.2734-5.0898-5.0898 0.019531-2.8164 2.1328-5.0703 5.0898-5.0703 1.2852 0 2.4727 0.44141 3.2773 1.3086v-1.1094h1.7305v9.457c0 3.2031-2.3125 4.7109-5.0312 4.7109" fill="currentColor"/></g><path d="m86.793 58.605h1.7305v10.062h-1.7305zm0.88672-2.293c-0.68359 0-1.2461-0.54297-1.2461-1.2266 0-0.66406 0.5625-1.2266 1.2461-1.2266 0.68359 0 1.2266 0.5625 1.2266 1.2266 0 0.68359-0.54297 1.2266-1.2266 1.2266" fill="currentColor"/><path d="m96.109 68.77c-1.6914 0-3.1367-0.98828-3.1367-3.0781v-5.4961h-2.5352v-1.5898h2.5352v-2.8555h1.7266v2.8555h3.1211v1.5898h-3.1211v5.2734c0 1.2891 0.70703 1.75 1.6133 1.75 0.66016 0 1.1445-0.19922 1.4453-0.38281l0.52344 1.4688c-0.42188 0.20312-1.1445 0.46484-2.1719 0.46484" fill="currentColor"/><path d="m104.4 67.277c1.4883 0 2.5547-0.72266 3.1367-1.668v-3.9648c-0.58203-0.92578-1.6484-1.6484-3.1367-1.6484-2.0312 0-3.4219 1.6289-3.4219 3.6406s1.3906 3.6406 3.4219 3.6406zm-0.14063 1.5898c-3 0-5.0508-2.3711-5.0508-5.2305 0-2.8555 2.0508-5.2305 5.0508-5.2305 1.3086 0 2.4766 0.44141 3.2773 1.3086v-1.1094h1.7305v10.062h-1.7305v-1.1094c-0.80078 0.86719-1.9688 1.3086-3.2773 1.3086" fill="currentColor"/><path d="m112.52 53.98h1.7344v14.688h-1.7344v-14.688" fill="currentColor"/><path d="m122.7 54.383h1.8711v6.0977h7.8281v-6.0977h1.8711v14.285h-1.8711v-6.4375h-7.8281v6.4375h-1.8711v-14.285" fill="currentColor"/><path d="m138.7 62.57h6.3789c-0.24219-1.6484-1.5508-2.6328-3.0781-2.6328-1.5117 0-2.9805 0.96484-3.3008 2.6328zm3.3594-4.1641c2.6367 0 4.7695 1.832 4.7891 5.0508 0 0.17969 0 0.30078-0.019531 0.52344h-8.25c0.058594 1.8906 1.4883 3.2969 3.4805 3.2969 1.5508 0 2.5156-0.68359 3.1406-1.75l1.3672 0.94531c-0.90625 1.4688-2.4336 2.3945-4.5273 2.3945-3.1172 0-5.2109-2.2734-5.2109-5.2305 0-2.9375 2.1719-5.2305 5.2305-5.2305" fill="currentColor"/><path d="m153.71 67.277c1.4883 0 2.5547-0.72266 3.1406-1.668v-3.9648c-0.58594-0.92578-1.6523-1.6484-3.1406-1.6484-2.0312 0-3.4219 1.6289-3.4219 3.6406s1.3906 3.6406 3.4219 3.6406zm-0.14062 1.5898c-3 0-5.0508-2.3711-5.0508-5.2305 0-2.8555 2.0508-5.2305 5.0508-5.2305 1.3086 0 2.4727 0.44141 3.2812 1.3086v-1.1094h1.7266v10.062h-1.7266v-1.1094c-0.80859 0.86719-1.9727 1.3086-3.2812 1.3086" fill="currentColor"/><path d="m161.83 53.98h1.7305v14.688h-1.7305v-14.688" fill="currentColor"/><path d="m171.15 68.77c-1.6914 0-3.1367-0.98828-3.1367-3.0781v-5.4961h-2.5352v-1.5898h2.5352v-2.8555h1.7305v2.8555h3.1172v1.5898h-3.1172v5.2734c0 1.2891 0.70312 1.75 1.6094 1.75 0.66406 0 1.1445-0.19922 1.4492-0.38281l0.52344 1.4688c-0.42578 0.20312-1.1484 0.46484-2.1758 0.46484" fill="currentColor"/><path d="m175.19 53.98h1.7305v5.8945c0.70312-1.0078 1.9141-1.4688 3.1797-1.4688 2.2734 0 3.8242 1.5703 3.8242 4.0859v6.1758h-1.7109v-5.9141c0-1.75-0.96484-2.7578-2.5156-2.7578-1.4062 0-2.375 0.82422-2.7773 1.9922v6.6797h-1.7305v-14.688" fill="currentColor"/></svg>
+
+      <span class="count" id="count" aria-hidden="true"></span>
+    </button>
+  </div>
+  <div id="status" role="status" aria-live="polite"></div>
+
+<script>
+  const SERVER   = "https://ntfy.sh";
+  const MESSAGE  = "Doorbell (web)";
+  const COOLDOWN = 8;   // seconds, matches DOORBELL_DEBOUNCE_S on the board
+
+  const topic  = decodeURIComponent(location.hash.slice(1)).trim();
+  const bell   = document.getElementById("bell");
+  const btn    = document.getElementById("ring");
+  const count  = document.getElementById("count");
+  const status = document.getElementById("status");
+  bell.style.setProperty("--cooldown", COOLDOWN + "s");
+
+  const show = (text, cls) => { status.textContent = text; status.className = cls || ""; };
+  const setState = (s) => { bell.dataset.state = s; btn.disabled = s !== "ready"; };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(topic)) {
+    setState("disabled");
+    show("This link is incomplete. Please use the full doorbell link.", "err");
+  }
+
+  btn.addEventListener("click", async () => {
+    if (bell.dataset.state !== "ready") return;
+    setState("pressed");
+    show("");
+    try {
+      const [r] = await Promise.all([
+        fetch(`${SERVER}/${encodeURIComponent(topic)}`, { method: "POST", body: MESSAGE }),
+        sleep(220),                     // keep the pressed state visible
+      ]);
+      if (!r.ok) throw new Error(r.status === 429 ? "Too many attempts, please wait a moment." : `Error ${r.status}`);
+    } catch (e) {
+      show(/^(Error|Too many)/.test(e.message) ? e.message : "No connection. Please try again.", "err");
+      setState("ready");
+      return;
+    }
+    if (navigator.vibrate) navigator.vibrate(40);
+    show("Rang ✓", "ok");
+    let left = COOLDOWN;
+    count.textContent = left;
+    setState("refractory");
+    const t = setInterval(() => {
+      if (--left > 0) { count.textContent = left; return; }
+      clearInterval(t); setState("ready"); show("");
+    }, 1000);
+  });
+</script>
+</body>
+</html>
