@@ -104,7 +104,7 @@
   <div id="status" role="status" aria-live="polite"></div>
 
 <script>
-  const SERVER   = "https://doorbell.hybridecho.de/";
+  const SERVER   = "https://ntfy.sh";
   const MESSAGE  = "Doorbell (web)";
   const COOLDOWN = 8;   // seconds, matches DOORBELL_DEBOUNCE_S on the board
 
@@ -130,10 +130,10 @@
     show("");
     try {
       const [r] = await Promise.all([
-        fetch(`${SERVER}/${encodeURIComponent(topic)}`, { method: "POST", body: MESSAGE),
+        fetch(`${SERVER}/${encodeURIComponent(topic)}`, { method: "POST", body: MESSAGE }),
         sleep(220),                     // keep the pressed state visible
       ]);
-    if (!r.ok) throw new Error(r.status === 429 ? "Too many attempts, please wait a moment." : `Error ${r.status}`);
+      if (!r.ok) throw new Error(r.status === 429 ? "Too many attempts, please wait a moment." : `Error ${r.status}`);
     } catch (e) {
       show(/^(Error|Too many)/.test(e.message) ? e.message : "No connection. Please try again.", "err");
       setState("ready");
