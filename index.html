@@ -130,9 +130,10 @@
     show("");
     try {
       const [r] = await Promise.all([
-        fetch(`${SERVER}/${encodeURIComponent(topic)}`, { method: "POST", body: MESSAGE, mode: "no-cors" }),
+        fetch(`${SERVER}/${encodeURIComponent(topic)}`, { method: "POST", body: MESSAGE),
         sleep(220),                     // keep the pressed state visible
       ]);
+    if (!r.ok) throw new Error(r.status === 429 ? "Too many attempts, please wait a moment." : `Error ${r.status}`);
     } catch (e) {
       show(/^(Error|Too many)/.test(e.message) ? e.message : "No connection. Please try again.", "err");
       setState("ready");
